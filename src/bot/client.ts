@@ -1,17 +1,33 @@
 import {
   Client,
   Collection,
+  DiscordAPIError,
   Events,
   GatewayIntentBits,
   MessageFlags,
   Partials,
+  PermissionFlagsBits,
+  PermissionsBitField,
   REST,
+  RESTJSONErrorCodes,
   Routes,
 } from "discord.js";
 import { logger } from "../utils/logger";
 import { commands } from "./commands";
 import { events } from "./events";
 import type { BotCommand } from "./types";
+
+/** Permissions the bot needs for logging, purge and the filter. */
+const INVITE_PERMISSIONS = new PermissionsBitField([
+  PermissionFlagsBits.ViewChannel,
+  PermissionFlagsBits.SendMessages,
+  PermissionFlagsBits.EmbedLinks,
+  PermissionFlagsBits.AttachFiles,
+  PermissionFlagsBits.ReadMessageHistory,
+  PermissionFlagsBits.ManageMessages,
+  PermissionFlagsBits.ModerateMembers,
+  PermissionFlagsBits.ViewAuditLog,
+]).bitfield.toString();
 
 export class BotClient extends Client {
   public readonly commands = new Collection<string, BotCommand>();
@@ -105,7 +121,21 @@ export class BotClient extends Client {
     const rest = new REST({ version: "10" }).setToken(token);
 
     if (guildId) {
-      await rest.put(Routes.applicationGuildCommands(clientId, guildId), { body });
+      try {
+        await rest.put(Routes.applicationGuildCommands(clientId, guildId), { body });
+      } catch (error) {
+        if (
+          error instanceof DiscordAPIError &&
+          error.code === RESTJSONErrorCodes.MissingAccess
+        ) {
+          throw new Error(
+            `Can't register commands in guild ${guildId}: the bot isn't in that server ` +
+              `or was invited without the "applications.commands" scope. Invite it with ` +
+              `https://discord.com/oauth2/authorize?client_id=${clientId}&scope=bot+applications.commands&permissions=${INVITE_PERMISSIONS}`,
+          );
+        }
+        throw error;
+      }
       logger.info(`Deployed ${body.length} commands to guild ${guildId}`);
     } else {
       await rest.put(Routes.applicationCommands(clientId), { body });

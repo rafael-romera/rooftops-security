@@ -19,6 +19,10 @@ export function startHealthServer(client: Client): http.Server {
     res.end(JSON.stringify({ error: "Not found" }));
   });
 
+  // The endpoint is optional: a busy port must not take the bot down with it.
+  server.on("error", (error) =>
+    logger.warn(`Health endpoint disabled (port ${port}):`, error.message),
+  );
   server.listen(port, () => logger.info(`Health endpoint listening on port ${port}`));
   return server;
 }

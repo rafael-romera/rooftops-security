@@ -32,7 +32,11 @@ process.on("unhandledRejection", (error) => {
   logger.error("Unhandled promise rejection:", error);
 });
 
-main().catch((error) => {
+main().catch(async (error) => {
   logger.error("Fatal error during startup:", error);
-  process.exit(1);
+  // Close the DB connection and let Node exit on its own: calling
+  // process.exit() with sockets still closing triggers a libuv assertion
+  // crash on Windows.
+  await disconnectDatabase().catch(() => null);
+  process.exitCode = 1;
 });

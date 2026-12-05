@@ -1,5 +1,7 @@
 import {
   ChannelType,
+  DiscordAPIError,
+  RESTJSONErrorCodes,
   EmbedBuilder,
   InteractionContextType,
   MessageFlags,
@@ -16,9 +18,15 @@ import { buildTranscript, transcriptAttachment } from "../../services/transcript
 import { logger } from "../../utils/logger";
 import type { BotCommand } from "../types";
 
-// Discord refuses to bulk-delete messages older than 14 days.
-const BULK_DELETE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+// Discord only bulk-deletes messages younger than 14 days; older ones have to
+// be deleted one at a time (slow, heavily rate-limited). A one-minute margin
+// keeps messages right at the boundary out of the bulk request.
+const BULK_DELETE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000 - 60 * 1000;
+const BULK_DELETE_MAX = 100;
 const FETCH_LIMIT = 100;
+const PROGRESS_INTERVAL_MS = 5_000;
+// Interaction tokens expire after 15 minutes; stop editing the reply before then.
+const INTERACTION_EDIT_WINDOW_MS = 14 * 60 * 1000;
 
 const REQUIRED_PERMISSIONS = [
   PermissionFlagsBits.ViewChannel,
@@ -34,7 +42,7 @@ interface ChannelScan {
 const command: BotCommand = {
   data: new SlashCommandBuilder()
     .setName("purge")
-    .setDescription("Bulk-delete recent messages (newer than 14 days)")
+    .setDescription("Delete messages (ones older than 14 days are deleted one by one, which is slower)")
     .addIntegerOption((option) =>
       option
         .setName("amount")
@@ -108,11 +116,11 @@ const command: BotCommand = {
       return;
     }
 
-    const cutoff = Date.now() - BULK_DELETE_MAX_AGE_MS;
+    const startedAt = Date.now();
     // With a user filter not every message matches, so scan further (bounded).
     const scanCap = user ? Math.min(amount * 10, 1000) : amount;
     const scans = await Promise.all(
-      usable.map((ch) => scanChannel(ch, amount, scanCap, cutoff, user?.id)),
+      usable.map((ch) => scanChannel(ch, amount, scanCap, user?.id)),
     );
 
     const toDelete = scans
@@ -124,13 +132,13 @@ const command: BotCommand = {
     if (toDelete.length === 0) {
       await interaction.editReply(
         user
-          ? `No messages from ${user} found in the last ${scanned} message(s) scanned (only messages newer than 14 days can be purged).`
-          : "No messages newer than 14 days found to delete.",
+          ? `No messages from ${user} found in the last ${scanned} message(s) scanned.`
+          : "No messages found to delete.",
       );
       return;
     }
 
-    // Group per channel and bulk-delete.
+    // Group per channel.
     const byChannel = new Map<string, Message<true>[]>();
     for (const msg of toDelete) {
       const list = byChannel.get(msg.channelId) ?? [];
@@ -138,26 +146,43 @@ const command: BotCommand = {
       byChannel.set(msg.channelId, list);
     }
 
+    const bulkCutoff = Date.now() - BULK_DELETE_MAX_AGE_MS;
+    const oldCount = toDelete.filter((m) => m.createdTimestamp < bulkCutoff).length;
+
+    // Progress updates matter when old messages have to go one by one.
     const deleted: Message<true>[] = [];
+    const editReply = async (content: string) => {
+      if (Date.now() - startedAt > INTERACTION_EDIT_WINDOW_MS) return;
+      await interaction.editReply(content).catch(() => null);
+    };
+    if (oldCount > 0) {
+      await editReply(
+        `⏳ Deleting ${toDelete.length} message(s). ${oldCount} are older than 14 days and must be deleted one by one, so this may take a while…`,
+      );
+    }
+    const progress = setInterval(() => {
+      void editReply(`⏳ Deleted ${deleted.length} / ${toDelete.length} message(s)…`);
+    }, PROGRESS_INTERVAL_MS);
+
+    // Channels run in parallel (separate rate limits); each is sequential.
     const failedChannels: string[] = [];
-    for (const [channelId, msgs] of byChannel) {
-      const channel = msgs[0].channel;
-      markBotDeletion(msgs.map((m) => m.id));
-      try {
-        const result = await channel.bulkDelete(msgs, true);
-        deleted.push(...msgs.filter((m) => result.has(m.id)));
-      } catch (error) {
-        logger.warn(`Purge: bulkDelete failed in ${channelId}:`, error);
-        failedChannels.push(channelId);
-      }
+    try {
+      await Promise.all(
+        [...byChannel.entries()].map(async ([channelId, msgs]) => {
+          const failed = await purgeChannel(msgs, bulkCutoff, deleted);
+          if (failed) failedChannels.push(channelId);
+        }),
+      );
+    } finally {
+      clearInterval(progress);
     }
 
     const channelCount = new Set(deleted.map((m) => m.channelId)).size;
     let reply = `✅ Deleted ${deleted.length} message(s) across ${channelCount} channel(s).`;
     if (failedChannels.length > 0) {
-      reply += `\n⚠️ Failed in: ${failedChannels.map((id) => `<#${id}>`).join(", ")}`;
+      reply += `\n⚠️ Some deletions failed in: ${failedChannels.map((id) => `<#${id}>`).join(", ")}`;
     }
-    await interaction.editReply(reply);
+    await editReply(reply);
 
     if (deleted.length === 0) return;
 
@@ -174,6 +199,11 @@ const command: BotCommand = {
         { name: "Moderator", value: `<@${interaction.user.id}>`, inline: true },
         { name: "Deleted", value: `${deleted.length} / ${amount} requested`, inline: true },
         { name: "Scope", value: scope, inline: true },
+        {
+          name: "Older than 14 days",
+          value: deleted.filter((m) => m.createdTimestamp < bulkCutoff).length.toString(),
+          inline: true,
+        },
       )
       .setFooter({ text: `Moderator ID: ${interaction.user.id}` })
       .setTimestamp();
@@ -212,14 +242,68 @@ const command: BotCommand = {
 };
 
 /**
+ * Deletes one channel's messages: recent ones in bulk (100 per request), older
+ * ones individually. Successfully deleted messages are pushed to `deleted`.
+ * Returns true if anything failed.
+ */
+async function purgeChannel(
+  msgs: Message<true>[],
+  bulkCutoff: number,
+  deleted: Message<true>[],
+): Promise<boolean> {
+  const channel = msgs[0].channel;
+  const recent = msgs.filter((m) => m.createdTimestamp >= bulkCutoff);
+  const old = msgs.filter((m) => m.createdTimestamp < bulkCutoff);
+  let failed = false;
+
+  for (let i = 0; i < recent.length; i += BULK_DELETE_MAX) {
+    const chunk = recent.slice(i, i + BULK_DELETE_MAX);
+    // Mark right before deleting: the tracker entries expire after a minute
+    // and old-message purges can run much longer than that.
+    markBotDeletion(chunk.map((m) => m.id));
+    try {
+      if (chunk.length === 1) {
+        await channel.messages.delete(chunk[0].id);
+        deleted.push(chunk[0]);
+      } else {
+        const result = await channel.bulkDelete(chunk, true);
+        deleted.push(...chunk.filter((m) => result.has(m.id)));
+      }
+    } catch (error) {
+      logger.warn(`Purge: bulk delete failed in ${channel.id}:`, error);
+      failed = true;
+    }
+  }
+
+  // discord.js queues these and waits out rate limits automatically.
+  for (const msg of old) {
+    markBotDeletion([msg.id]);
+    try {
+      await channel.messages.delete(msg.id);
+      deleted.push(msg);
+    } catch (error) {
+      if (
+        error instanceof DiscordAPIError &&
+        error.code === RESTJSONErrorCodes.UnknownMessage
+      ) {
+        continue; // Already gone.
+      }
+      logger.warn(`Purge: failed to delete ${msg.id} in ${channel.id}:`, error);
+      failed = true;
+    }
+  }
+
+  return failed;
+}
+
+/**
  * Collects up to `amount` matching messages from a channel, newest first,
- * stopping at the 14-day cutoff, the scan cap, or the start of the channel.
+ * stopping at the scan cap or the start of the channel.
  */
 async function scanChannel(
   channel: GuildTextBasedChannel,
   amount: number,
   scanCap: number,
-  cutoff: number,
   userId: string | undefined,
 ): Promise<ChannelScan> {
   const found: Message<true>[] = [];
@@ -238,7 +322,6 @@ async function scanChannel(
 
       for (const msg of batch.values()) {
         scanned++;
-        if (msg.createdTimestamp < cutoff) return { found, scanned };
         if (!userId || msg.author.id === userId) found.push(msg);
         if (found.length >= amount) break;
       }
