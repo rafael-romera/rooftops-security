@@ -1,69 +1,55 @@
-import mongoose, { Schema, Document } from 'mongoose';
+import mongoose, { Schema, Document } from "mongoose";
+
+/** How a logged message came to be deleted. */
+export type DeletionSource =
+  | "author" // deleted by its author, or deleter unknown
+  | "moderator" // deleted by someone else (from the audit log)
+  | "filter" // removed by the content filter
+  | "purge" // removed by /purge
+  | "bulk"; // bulk-deleted by something other than /purge
 
 export interface IMessageLog extends Document {
   guildId: string;
   channelId: string;
   messageId: string;
-  authorId: string;
-  authorTag: string;
-  content: string;
-  action: 'deleted' | 'edited';
-  actionBy?: string; // User ID of who deleted/edited
-  actionByTag?: string; // Tag of who deleted/edited
-  oldContent?: string; // For edited messages
-  newContent?: string; // For edited messages
+  authorId?: string;
+  authorTag?: string;
+  content?: string;
+  attachments: string[];
+  action: "deleted";
+  source: DeletionSource;
+  reason?: string;
+  actionBy?: string; // ID of who deleted it
+  actionByTag?: string; // Tag of who deleted it
   createdAt: Date;
   updatedAt: Date;
 }
 
 const messageLogSchema = new Schema<IMessageLog>(
   {
-    guildId: {
+    guildId: { type: String, required: true, index: true },
+    channelId: { type: String, required: true, index: true },
+    messageId: { type: String, required: true, unique: true },
+    // Optional: uncached (partial) deletions have no author or content, and
+    // attachment-only messages have empty content.
+    authorId: { type: String },
+    authorTag: { type: String },
+    content: { type: String },
+    attachments: { type: [String], default: [] },
+    action: { type: String, enum: ["deleted"], default: "deleted" },
+    source: {
       type: String,
-      required: true,
-      index: true,
-    },
-    channelId: {
-      type: String,
-      required: true,
-      index: true,
-    },
-    messageId: {
-      type: String,
-      required: true,
-      unique: true,
-    },
-    authorId: {
-      type: String,
+      enum: ["author", "moderator", "filter", "purge", "bulk"],
       required: true,
     },
-    authorTag: {
-      type: String,
-      required: true,
-    },
-    content: {
-      type: String,
-      required: true,
-    },
-    action: {
-      type: String,
-      enum: ['deleted', 'edited'],
-      required: true,
-    },
-    actionBy: {
-      type: String,
-    },
-    actionByTag: {
-      type: String,
-    },
-    oldContent: {
-      type: String,
-    },
-    newContent: {
-      type: String,
-    },
+    reason: { type: String },
+    actionBy: { type: String },
+    actionByTag: { type: String },
   },
-  { timestamps: true }
+  { timestamps: true },
 );
 
-export const MessageLog = mongoose.model<IMessageLog>('MessageLog', messageLogSchema);
+export const MessageLog = mongoose.model<IMessageLog>(
+  "MessageLog",
+  messageLogSchema,
+);

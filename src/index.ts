@@ -1,54 +1,38 @@
 import dotenv from "dotenv";
 dotenv.config();
+
 import { BotClient } from "./bot/client";
-import { connectDatabase } from "./database/connection";
-import { setupExpressAPI } from "./api/server";
+import { connectDatabase, disconnectDatabase } from "./database/connection";
+import { startHealthServer } from "./health";
 import { logger } from "./utils/logger";
 
 async function main(): Promise<void> {
-  try {
-    logger.info("🚀 Starting Discord Moderation Bot v2...");
+  const token = process.env.TOKEN;
+  if (!token) throw new Error("TOKEN environment variable is required");
 
-    // Connect to MongoDB
-    await connectDatabase();
+  await connectDatabase();
 
-    // Initialize Discord bot
-    const bot = new BotClient();
+  const bot = new BotClient();
+  await bot.deployCommands();
+  await bot.login(token);
 
-    // Load commands and events
-    await bot.loadCommands();
-    await bot.loadEvents();
+  startHealthServer(bot);
 
-    // Deploy commands to Discord
-    await bot.deployCommands();
-
-    // Login to Discord
-    const token = process.env.TOKEN;
-    if (!token) {
-      throw new Error("TOKEN environment variable is required");
-    }
-
-    await bot.login(token);
-
-    // Setup Express API (runs alongside bot)
-    setupExpressAPI(bot);
-
-    logger.info("✅ Bot started successfully!");
-  } catch (error) {
-    logger.error("❌ Fatal error during startup:", error);
-    process.exit(1);
-  }
+  const shutdown = async (signal: string) => {
+    logger.info(`${signal} received, shutting down...`);
+    await bot.destroy().catch(() => null);
+    await disconnectDatabase().catch(() => null);
+    process.exit(0);
+  };
+  process.once("SIGINT", () => void shutdown("SIGINT"));
+  process.once("SIGTERM", () => void shutdown("SIGTERM"));
 }
 
-// Handle graceful shutdown
-process.on("SIGINT", async () => {
-  logger.info("🛑 Shutting down gracefully...");
-  process.exit(0);
+process.on("unhandledRejection", (error) => {
+  logger.error("Unhandled promise rejection:", error);
 });
 
-process.on("SIGTERM", async () => {
-  logger.info("🛑 Shutting down gracefully...");
-  process.exit(0);
+main().catch((error) => {
+  logger.error("Fatal error during startup:", error);
+  process.exit(1);
 });
-
-main();

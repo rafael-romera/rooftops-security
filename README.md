@@ -1,120 +1,49 @@
-# Discord Moderation Bot v2 - TypeScript
+# Rooftops Security Bot
 
-A complete rewrite of the moderation bot using TypeScript, Discord.js v14, and Mongoose v9.
+A focused Discord moderation bot (TypeScript, discord.js v14, MongoDB) with three features:
 
-## Setup Instructions
-
-### 1. Directory Structure
-
-Run these commands to create the necessary directories:
-
-```bash
-# Windows Command Prompt
-mkdir src\bot\commands\moderation
-mkdir src\bot\commands\utility
-mkdir src\api\routes
-mkdir logs
-```
-
-### 2. Environment Setup
-
-Copy `.env.example` to `.env` and fill in your values:
-
-```bash
-cp .env.example .env
-```
-
-### 3. Install Dependencies
-
-```bash
-npm install
-```
-
-### 4. Create TypeScript Files
-
-After creating directories, the TypeScript source files can be created. Here's what will be in each directory:
-
-**src/bot/commands/moderation/**
-- addrule.ts - Add blocked word rules
-- removerule.ts - Remove blocked word rules
-- warn.ts - Warn users
-- ban.ts - Ban users
-- kick.ts - Kick users
-- mute.ts - Mute/timeout users
-- (and more moderation commands)
-
-**src/bot/commands/utility/**
-- ping.ts - Bot latency check
-- verify.ts - Account verification
-
-**src/bot/events/**
-- messageCreate.ts - Message creation handler (for blocked words)
-- guildMemberAdd.ts - New member handler
-
-**src/api/routes/**
-- users.ts - User management endpoints
-- moderation.ts - Moderation action endpoints
-- rules.ts - Blocked word rules endpoints
-
-### 5. Development
-
-Start the development server with TypeScript support:
-
-```bash
-npm run dev
-```
-
-Build for production:
-
-```bash
-npm run build
-npm start
-```
-
-## Features
-
-✅ Account age & email verification
-✅ Advanced moderation commands (ban, kick, mute, warn, jail)
-✅ Blocked words/rules system with regex support
-✅ Two severity levels:
-   - **Critical**: Deletes message + 7-day timeout
-   - **Non-critical**: Deletes message only
-✅ RESTful Express API
-✅ MongoDB integration with Mongoose
-✅ TypeScript with strict type checking
-✅ Winston logging
-✅ Rate limiting
-✅ CORS support
-
-## Database
-
-Uses MongoDB with these collections:
-- users (Account verification)
-- warnings (User warnings)
-- bans (Ban records)
-- jailedusers (Jailed users)
-- blockedwords (Blocked word rules)
-
-## Tech Stack
-
-- **Discord.js**: 14.26.4
-- **Mongoose**: 9.6.1
-- **Express**: 5.2.1
-- **TypeScript**: 6.0.3
-- **Node.js**: 18+
+1. **Deleted message logging**: every deleted message is posted to a log channel with its content, author, channel, attachments, and who deleted it (from the audit log), and stored in MongoDB. Bulk deletions by other bots are logged with a transcript file.
+2. **Purge**: `/purge` bulk-deletes recent messages (optionally only from one user, in one channel or across the whole server) and posts a summary plus a full transcript to the purge log channel.
+3. **Content filter**: new and edited messages are checked for Discord invite links, markdown headers, and custom regex rules. Matches are deleted (and, for invites, headers and critical rules, the author is timed out) and logged to the filter log channel.
 
 ## Commands
 
-### Moderation
-- `/warn <user> <reason>` - Warn a user
-- `/addrule <pattern> <severity>` - Add blocked word rule
-- `/removerule <rule_id>` - Remove blocked word rule
-- `/viewrules` - View all rules
+| Command | Who | Description |
+| --- | --- | --- |
+| `/purge amount [user] [channel]` | Manage Messages | Delete up to 1000 messages newer than 14 days. With `user` and no `channel`, searches every channel. |
+| `/filteradd rulename regex [severity]` | Head Moderator / Admin | Add a case-insensitive regex rule. `critical` = delete + 7 day timeout, `non-critical` = delete only. |
+| `/filterconfig` | Head Moderator / Admin | Browse rules, change severity, or delete them. |
 
-### Utility
-- `/ping` - Check bot latency
-- `/verify <email>` - Verify account age & email
+## Configuration
 
-## License
+Channel and role IDs live in [`src/config.ts`](src/config.ts). Environment variables (`.env`):
 
-MIT
+| Variable | Required | Description |
+| --- | --- | --- |
+| `TOKEN` | yes | Bot token |
+| `CLIENT_ID` | yes | Application ID |
+| `MONGODB_URI` | yes | MongoDB connection string |
+| `GUILD_ID` | no | Deploy commands to this guild only (instant) instead of globally |
+| `PORT` | no | Port for the `/health` endpoint (default 3000) |
+| `LOG_LEVEL` | no | Winston log level (default `info`) |
+
+### Discord setup
+
+- **Gateway intents:** Guilds, Guild Messages and **Message Content**. Message Content must be enabled in the Developer Portal (Bot → Privileged Gateway Intents); the filter, deleted-message content and purge transcripts all depend on it. No other privileged intents are needed.
+- **Bot permissions:** View Channels, Read Message History, Send Messages, Embed Links, Attach Files, Manage Messages, Moderate Members (filter timeouts), View Audit Log ("deleted by" info).
+
+## Running
+
+```bash
+npm install
+npm run dev        # development (auto-restart)
+npm run build && npm start   # production
+```
+
+Slash commands are deployed automatically on startup. `npm run deploy-commands` deploys them without starting the bot; `npm run clear-commands` removes all of them.
+
+## Limitations
+
+- Messages sent before the bot started (or evicted from cache) are logged on deletion without content or author, because Discord only sends their IDs.
+- Discord doesn't record self-deletions in the audit log, so those show as "Author (or unknown)".
+- Attachments of deleted messages are removed from Discord's CDN shortly after deletion, so image previews in the log may not load.
