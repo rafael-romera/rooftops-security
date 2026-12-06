@@ -10,7 +10,6 @@ import { FILTER_TIMEOUTS, LOG_CHANNELS, ROLES } from "../config";
 import { logger } from "../utils/logger";
 import { markBotDeletion } from "./deletionTracker";
 import { sendToLogChannel, truncate } from "./logChannel";
-import { recordDeletedMessages } from "./messageLog";
 
 const INVITE_REGEX =
   /(?:https?:\/\/)?(?:www\.)?(?:discord\.gg|discord(?:app)?\.com\/invite)\/[A-Za-z0-9-]+/i;
@@ -122,7 +121,6 @@ export async function runFilter(
   const actions = [deleteResult];
   if (timeoutResult) actions.push(timeoutResult);
 
-  const me = message.client.user;
   const embed = new EmbedBuilder()
     .setColor(violation.timeoutMs > 0 ? 0xe74c3c : 0xf1c40f)
     .setTitle(trigger === "edited" ? "Edited Message Filtered" : "Message Filtered")
@@ -140,14 +138,7 @@ export async function runFilter(
     .setFooter({ text: `User ID: ${message.author.id} • Message ID: ${message.id}` })
     .setTimestamp();
 
-  await Promise.all([
-    sendToLogChannel(message.client, LOG_CHANNELS.filter, { embeds: [embed] }),
-    recordDeletedMessages([message], {
-      source: "filter",
-      deletedBy: { id: me.id, tag: me.tag },
-      reason: violation.reason,
-    }),
-  ]);
+  await sendToLogChannel(message.client, LOG_CHANNELS.filter, { embeds: [embed] });
 
   logger.info(
     `Filter: ${message.author.tag} in #${message.channelId} - ${violation.reason} - ${actions.join("; ")}`,

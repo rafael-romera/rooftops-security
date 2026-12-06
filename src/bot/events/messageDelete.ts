@@ -3,7 +3,6 @@ import { LOG_CHANNELS } from "../../config";
 import { findMessageDeleteExecutor } from "../../services/auditLog";
 import { consumeBotDeletion } from "../../services/deletionTracker";
 import { sendToLogChannel, truncate } from "../../services/logChannel";
-import { recordDeletedMessages } from "../../services/messageLog";
 import { logger } from "../../utils/logger";
 import { defineEvent } from "../types";
 
@@ -85,13 +84,7 @@ export default defineEvent({
       });
     }
 
-    await Promise.all([
-      sendToLogChannel(client, LOG_CHANNELS.deletedMessages, { embeds: [embed] }),
-      recordDeletedMessages([message], {
-        source: deletedBy ? "moderator" : "author",
-        deletedBy,
-      }),
-    ]);
+    await sendToLogChannel(client, LOG_CHANNELS.deletedMessages, { embeds: [embed] });
 
     logger.info(
       `Message deleted - author: ${message.author.tag}, deleted by: ${deletedBy?.tag ?? "author/unknown"}, channel: ${message.channelId}`,

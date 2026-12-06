@@ -3,7 +3,6 @@ import { LOG_CHANNELS } from "../../config";
 import { findBulkDeleteExecutor } from "../../services/auditLog";
 import { consumeBotDeletion } from "../../services/deletionTracker";
 import { sendToLogChannel } from "../../services/logChannel";
-import { recordDeletedMessages } from "../../services/messageLog";
 import { buildTranscript, transcriptAttachment } from "../../services/transcript";
 import { logger } from "../../utils/logger";
 import { defineEvent } from "../types";
@@ -52,13 +51,10 @@ export default defineEvent({
       remaining.values(),
     );
 
-    await Promise.all([
-      sendToLogChannel(client, LOG_CHANNELS.deletedMessages, {
-        embeds: [embed],
-        files: [transcriptAttachment(`bulkdelete_${channel.id}`, transcript)],
-      }),
-      recordDeletedMessages(remaining.values(), { source: "bulk", deletedBy }),
-    ]);
+    await sendToLogChannel(client, LOG_CHANNELS.deletedMessages, {
+      embeds: [embed],
+      files: [transcriptAttachment(`bulkdelete_${channel.id}`, transcript)],
+    });
 
     logger.info(
       `Bulk delete - ${remaining.size} messages in ${channel.id} by ${deletedBy?.tag ?? "unknown"}`,

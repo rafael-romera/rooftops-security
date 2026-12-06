@@ -1,8 +1,8 @@
 # Rooftops Security Bot
 
-A focused Discord moderation bot (TypeScript, discord.js v14, MongoDB) with three features:
+A focused Discord moderation bot (TypeScript, discord.js v14, MongoDB for filter rules) with three features:
 
-1. **Deleted message logging**: every deleted message is posted to a log channel with its content, author, channel, attachments, and who deleted it (from the audit log), and stored in MongoDB. Bulk deletions by other bots are logged with a transcript file.
+1. **Deleted message logging**: every deleted message is posted to a log channel with its content, author, channel, attachments, and who deleted it (from the audit log). Logs live only in the Discord log channels; message content is not stored in the database. Bulk deletions by other bots are logged with a transcript file.
 2. **Purge**: `/purge` deletes messages of any age (optionally only from one user, in one channel or across the whole server) and posts a summary plus a full transcript to the purge log channel.
 3. **Content filter**: new and edited messages are checked for Discord invite links, markdown headers, and custom regex rules. Matches are deleted (and, for invites, headers and critical rules, the author is timed out) and logged to the filter log channel.
 

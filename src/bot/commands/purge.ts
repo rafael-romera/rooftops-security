@@ -13,7 +13,6 @@ import {
 import { LOG_CHANNELS } from "../../config";
 import { markBotDeletion } from "../../services/deletionTracker";
 import { sendToLogChannel } from "../../services/logChannel";
-import { recordDeletedMessages } from "../../services/messageLog";
 import { buildTranscript, transcriptAttachment } from "../../services/transcript";
 import { logger } from "../../utils/logger";
 import type { BotCommand } from "../types";
@@ -223,17 +222,10 @@ const command: BotCommand = {
       deleted,
     );
 
-    await Promise.all([
-      sendToLogChannel(interaction.client, LOG_CHANNELS.purges, {
-        embeds: [embed],
-        files: [transcriptAttachment(`purge_${guild.id}`, transcript)],
-      }),
-      recordDeletedMessages(deleted, {
-        source: "purge",
-        deletedBy: { id: interaction.user.id, tag: interaction.user.tag },
-        reason: "/purge",
-      }),
-    ]);
+    await sendToLogChannel(interaction.client, LOG_CHANNELS.purges, {
+      embeds: [embed],
+      files: [transcriptAttachment(`purge_${guild.id}`, transcript)],
+    });
 
     logger.info(
       `Purge: ${deleted.length} messages deleted by ${interaction.user.tag} across ${channelCount} channel(s)`,
