@@ -3,6 +3,7 @@ import { LOG_CHANNELS } from "../../config";
 import { findMessageDeleteExecutor } from "../../services/auditLog";
 import { consumeBotDeletion } from "../../services/deletionTracker";
 import { sendToLogChannel, truncate } from "../../services/logChannel";
+import { queueUncachedDeletion } from "../../services/uncachedDeletions";
 import { logger } from "../../utils/logger";
 import { defineEvent } from "../types";
 
@@ -13,21 +14,17 @@ export default defineEvent({
     // Filter and /purge deletions are logged by those features themselves.
     if (consumeBotDeletion(message.id)) return;
 
+    // Not in cache (sent before the bot started, or evicted): Discord only
+    // tells us the IDs. These are grouped per channel into one summary.
+    if (message.partial) {
+      queueUncachedDeletion(client, message.guild, message.channelId, message.id);
+      return;
+    }
+
     const embed = new EmbedBuilder()
       .setColor(0xff6b6b)
       .setTitle("Message Deleted")
-      .setFooter({ text: `Message ID: ${message.id}` })
       .setTimestamp();
-
-    // Not in cache (sent before the bot started, or evicted): Discord only
-    // tells us the IDs, so content and author are unknown.
-    if (message.partial) {
-      embed
-        .setDescription("*Message was not cached — content and author unavailable.*")
-        .addFields({ name: "Channel", value: `<#${message.channelId}>`, inline: true });
-      await sendToLogChannel(client, LOG_CHANNELS.deletedMessages, { embeds: [embed] });
-      return;
-    }
 
     if (message.author.bot) return;
 
